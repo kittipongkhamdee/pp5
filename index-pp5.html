@@ -145,6 +145,17 @@
 
       <div class="lp-div">
         <div class="lp-div-line"></div>
+        <div class="lp-div-txt">หรือ</div>
+        <div class="lp-div-line"></div>
+      </div>
+      <button type="button" id="lp-google-btn" onclick="doGoogleLogin()"
+        style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:11px 14px;border-radius:12px;border:1.5px solid #d2d2d7;background:#fff;color:#1d1d1f;font:600 14px 'Sarabun',sans-serif;cursor:pointer;margin-bottom:6px;">
+        <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.4-4.8 7.1l7.6 5.9c4.4-4.1 7-10.1 7-17.5z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.8 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+        เข้าสู่ระบบด้วย Google
+      </button>
+
+      <div class="lp-div">
+        <div class="lp-div-line"></div>
         <div class="lp-div-txt">ยังไม่มีบัญชี?</div>
         <div class="lp-div-line"></div>
       </div>
@@ -908,7 +919,7 @@ async function initAuth(){
     if(session){
       S.user = session.user;
       PTheme.setUser(S.user.id);
-      await loadProfile();
+      if(await loadProfile()===false) return;
       await Promise.all([loadConfig(), _loadMenuPerms(), loadFlexMap(), loadStuStatus()]);
       if(window._lovWelcomeUpdateName) _lovWelcomeUpdateName();
       // Ensure welcome shows at least 1.8s so animations play fully
@@ -946,7 +957,9 @@ async function initAuth(){
 
 async function loadProfile(){
   try{
-    const {data}=await sb.from('profiles').select('*').eq('id',S.user.id).single();
+    const {data}=await sb.from('profiles').select('*').eq('id',S.user.id).maybeSingle();
+    // Google: ไม่เปิดสมัครเอง — ต้องมีโปรไฟล์ที่แอดมินลงทะเบียนไว้เท่านั้น
+    if(!data && S.user.app_metadata?.provider==='google') return _googleDeny();
     S.profile = data || {full_name:S.user.email, role:'teacher'};
   }catch(e){
     S.profile = {full_name:S.user.email, role:'teacher'};
@@ -954,6 +967,28 @@ async function loadProfile(){
   _applyRolePreview();
   // อัปเดตล็อกอินล่าสุด — ไม่ await เพราะไม่ใช่ path สำคัญ พลาดได้ไม่กระทบการใช้งาน
   q(sb.from('profiles').update({last_login_at:new Date().toISOString()}).eq('id',S.user.id)).catch(()=>{});
+  return true;
+}
+async function _googleDeny(){
+  const em=S.user?.email||'';
+  S.user=null; S.profile=null;
+  try{ await sb.auth.signOut(); }catch(e){}
+  _cacheClearPersisted();
+  loadingOff();
+  if(window._lovWelcomeHide) _lovWelcomeHide(true);
+  showLogin();
+  showLoginErr('บัญชี Google '+em+' ยังไม่ได้ลงทะเบียนในระบบ กรุณาสมัครสมาชิกหรือติดต่อแอดมิน');
+  return false;
+}
+async function doGoogleLogin(){
+  const btn=$('lp-google-btn'); if(btn) btn.disabled=true;
+  try{
+    const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname,queryParams:{prompt:'select_account'}}});
+    if(error) throw error;
+  }catch(e){
+    if(btn) btn.disabled=false;
+    showLoginErr('เข้าสู่ระบบด้วย Google ไม่สำเร็จ: '+(e.message||e));
+  }
 }
 
 // แจ้งเตือนโน้ตที่ครบกำหนด/เลยกำหนด ตอนเปิดแอป — ครั้งเดียวต่อวันต่อแท็บ (ดึงแค่คอลัมน์ที่ใช้ ไม่โหลดเนื้อหาโน้ต)
@@ -1701,7 +1736,7 @@ async function doLogin(){
     PTheme.setUser(S.user.id);
     if($('lp-remember')?.checked) localStorage.setItem('pp5-saved-email',email);
     else localStorage.removeItem('pp5-saved-email');
-    await loadProfile();
+    if(await loadProfile()===false){ if(btn) btn.disabled=false; return; }
     await Promise.all([loadConfig(), _loadMenuPerms(), loadFlexMap(), loadStuStatus()]);
     if(window._lovWelcomeUpdateName) _lovWelcomeUpdateName();
     const _elapsed=Date.now()-_t0;
