@@ -234,13 +234,28 @@ async function pgStudents(){
       </div>
     </div>
   </div></div>
-  <div class="card"><div class="cb" id="stu-tb"></div></div>
+  <div class="card"><div class="ch"><div class="ct">รายชื่อนักเรียน</div></div><div class="cb" id="stu-tb"></div></div>
   ${renderStatusCard()}
   ${renderFlexCard()}`;
+  _stuCardsCollapsible();
   await loadStuPage();
   loadStatusList();
   loadFlexList();
   loadFlexCapSettings();
+}
+// การ์ดในหน้านักเรียนยุบ/กางได้ — แตะที่หัวการ์ด จำสถานะไว้ในเครื่อง (ตามชื่อหัวการ์ด)
+function _stuCardsCollapsible(){
+  document.querySelectorAll('#pg .card').forEach(card=>{
+    const hd=card.querySelector(':scope > .ch'), body=card.querySelector(':scope > .cb');
+    if(!hd||!body) return;
+    const key='pp5_stu_fold_'+(hd.textContent||'').trim().replace(/\s+/g,' ').slice(0,40);
+    const apply=f=>{ body.style.display=f?'none':''; hd.classList.toggle('folded',f); };
+    hd.style.cursor='pointer'; hd.style.userSelect='none'; hd.style.display='flex'; hd.style.alignItems='center'; hd.style.justifyContent='space-between';
+    hd.insertAdjacentHTML('beforeend','<span class="fold-chev" style="font-size:18px;color:var(--muted);transition:transform .2s;margin-left:8px">⌃</span>');
+    let folded=false; try{ folded=localStorage.getItem(key)==='1'; }catch(e){}
+    apply(folded);
+    hd.addEventListener('click',()=>{ folded=!folded; apply(folded); try{ localStorage.setItem(key,folded?'1':'0'); }catch(e){} });
+  });
 }
 async function loadStuPage(){
   const qv=$('stu-q')?.value.trim()||'';
