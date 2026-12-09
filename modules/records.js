@@ -235,8 +235,10 @@ async function pgStudents(){
     </div>
   </div></div>
   <div class="card"><div class="cb" id="stu-tb"></div></div>
+  ${renderStatusCard()}
   ${renderFlexCard()}`;
   await loadStuPage();
+  loadStatusList();
   loadFlexList();
   loadFlexCapSettings();
 }
@@ -285,7 +287,7 @@ function renderStuTbl(list){
     <thead><tr><th>ลำดับ</th><th>รหัส</th><th class="tl">ชื่อ-สกุล</th><th>ชั้น/ห้อง</th><th>เพศ</th><th>จัดการ</th></tr></thead>
     <tbody>${list.map((s,i)=>`<tr>
       <td class="tc" data-label="ลำดับ" data-hide-mobile>${stuPage*stuPageSize+i+1}</td><td class="tc" data-label="รหัส">${esc(s.student_code)}</td>
-      <td data-label="ชื่อ-สกุล" data-head style="white-space:nowrap">${esc(s.student_name)}${flexBadge(s.id)}</td>
+      <td data-label="ชื่อ-สกุล" data-head style="white-space:nowrap">${esc(s.student_name)}${flexBadge(s.id)}${stuStatusBadge(s.id)}</td>
       <td class="tc" data-label="ชั้น/ห้อง">${grm(s.grade_level,s.room)}</td>
       <td class="tc" data-label="เพศ">${s.gender==='ช'?'ชาย':s.gender==='ญ'?'หญิง':esc(s.gender||'-')}</td>
       <td class="tc" data-label="จัดการ" data-actions>
@@ -577,6 +579,107 @@ let flexCapSettings={}; // subject_group -> max_grade — ตั้งครั�
 let _flexCandTimer=null;
 
 const _alertIcSvg='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+
+// ════════════════════════════════════════════════════════════════
+// สถานะนักเรียน: พักการเรียน / ย้าย-ออก (ตาราง student_status — ไม่แตะตาราง students)
+// ════════════════════════════════════════════════════════════════
+let stuStatusList=[]; let _stCandTimer=null;
+function renderStatusCard(){
+  return `
+  <div class="card" style="margin:14px 0"><div class="ch"><div class="ct">
+    <svg viewBox="0 0 24 24" fill="none" stroke="var(--ac)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>
+    สถานะนักเรียน (พักการเรียน / ย้าย-ออก)
+  </div></div><div class="cb">
+    <div class="alert al-in"><div class="alert-ic">${_alertIcSvg}</div>
+      <div>นักเรียนที่ตั้งสถานะนี้จะ<strong>ถูกซ่อนจากรายชื่อเวลาเรียน คะแนน และร้อยละ</strong> ในปพ.5 และระบบเช็คชื่อกิจกรรม ข้อมูลเดิมยังอยู่ครบ กด "กลับเข้าเรียน" แล้วทุกอย่างกลับมา (ไม่ต้องย้ายห้อง)</div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <input class="fi" id="st-q" placeholder="ค้นหาชื่อ/รหัส..." style="max-width:200px" oninput="clearTimeout(_stCandTimer);_stCandTimer=setTimeout(loadStatusCandidates,300)">
+      <select class="fs" id="st-gr" style="max-width:130px" onchange="loadStatusCandidates()"><option value="">ทุกชั้น/ห้อง</option></select>
+    </div>
+    <div id="st-cand-list" style="border:1px solid var(--sep);border-radius:10px;max-height:220px;overflow:auto;margin-bottom:10px"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-bottom:20px">
+      <select class="fs" id="st-type" style="max-width:150px"><option value="suspended">พักการเรียน</option><option value="left">ย้าย/ออก</option></select>
+      <input class="fi" id="st-reason" placeholder="เหตุผล (ไม่บังคับ)" style="max-width:220px">
+      <button class="btn bp" onclick="addStatusSelected()">ตั้งสถานะนักเรียนที่เลือก</button>
+    </div>
+    <div style="font-size:13px;font-weight:700;margin-bottom:8px" id="st-mem-title">นักเรียนที่ตั้งสถานะไว้</div>
+    <div id="st-mem-list"><div class="empty" style="padding:22px">กำลังโหลด...</div></div>
+  </div></div>`;
+}
+async function loadStatusList(){
+  try{
+    const rows=await q(sb.from('student_status').select('id,student_id,status,since,reason,students(student_name,grade_level,room)'));
+    stuStatusList=rows.sort((a,b)=>String(a.students?.grade_level||'').localeCompare(String(b.students?.grade_level||''),'th',{numeric:true})
+      ||String(a.students?.room||'').localeCompare(String(b.students?.room||''),'th',{numeric:true})
+      ||String(a.students?.student_name||'').localeCompare(String(b.students?.student_name||''),'th'));
+  }catch(e){ stuStatusList=[]; toast('โหลดสถานะนักเรียนไม่สำเร็จ: '+e.message,'er'); }
+  renderStatusMemList(); loadStatusCandidates();
+}
+function renderStatusMemList(){
+  const title=$('st-mem-title'); if(title) title.textContent=`นักเรียนที่ตั้งสถานะไว้ (${stuStatusList.length} คน)`;
+  const el=$('st-mem-list'); if(!el) return;
+  if(!stuStatusList.length){ el.innerHTML='<div class="empty" style="padding:22px">ยังไม่มีนักเรียนที่พักการเรียนหรือย้ายออก</div>'; return; }
+  el.innerHTML=`<div class="tw tw-cards"><table>
+    <thead><tr><th class="tl">ชื่อ-สกุล</th><th>ชั้น/ห้อง</th><th>สถานะ</th><th>ตั้งแต่</th><th class="tl">เหตุผล</th><th>จัดการ</th></tr></thead>
+    <tbody>${stuStatusList.map(f=>`<tr>
+      <td data-label="ชื่อ-สกุล" data-head style="white-space:nowrap">${esc(f.students?.student_name||'-')}</td>
+      <td class="tc" data-label="ชั้น/ห้อง">${grm(f.students?.grade_level,f.students?.room)}</td>
+      <td class="tc" data-label="สถานะ">${esc(STU_STATUS_LBL[f.status]||f.status)}</td>
+      <td class="tc" data-label="ตั้งแต่">${esc(f.since||'')}</td>
+      <td data-label="เหตุผล">${esc(f.reason||'')}</td>
+      <td class="tc" data-label="จัดการ" data-actions><button class="btn bs btn-sm" onclick="removeStudentStatus('${f.id}','${escJs(f.students?.student_name||'')}')">กลับเข้าเรียน</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+async function loadStatusCandidates(){
+  const el=$('st-cand-list'); if(!el) return;
+  const qv=$('st-q')?.value.trim()||'', grv=$('st-gr')?.value||'';
+  const grSel=$('st-gr');
+  if(grSel&&grSel.children.length<=1){
+    const grRows=await qAll(()=>sb.from('students').select('grade_level,room'));
+    const grs=[...new Set(grRows.map(r=>`${r.grade_level}|${r.room}`))].sort((a,b)=>{const [ag,ar]=a.split('|').map(Number),[bg,br]=b.split('|').map(Number);return ag-bg||ar-br;});
+    grSel.insertAdjacentHTML('beforeend',grs.map(k=>{const [g,r]=k.split('|');return `<option value="${k}">${esc(grm(g,r))}</option>`;}).join(''));
+    if(grv) grSel.value=grv;
+  }
+  const exclude=stuStatusList.map(f=>f.student_id);
+  let query=sb.from('students').select('id,student_code,student_name,grade_level,room').order('grade_level').order('room').order('student_code').limit(100);
+  if(qv) query=query.or(`student_name.ilike.%${qv}%,student_code.ilike.%${qv}%`);
+  if(grv){ const [g,r]=grv.split('|'); query=query.eq('grade_level',g).eq('room',r); }
+  const {data,error}=await query;
+  if(error){ el.innerHTML=`<div class="empty" style="padding:14px">โหลดไม่สำเร็จ: ${esc(error.message)}</div>`; return; }
+  const cand=(data||[]).filter(s=>!exclude.includes(s.id));
+  if(!cand.length){ el.innerHTML='<div class="empty" style="padding:14px">ไม่พบนักเรียน</div>'; return; }
+  el.innerHTML=cand.map(s=>`<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--sep);cursor:pointer">
+      <input type="checkbox" class="st-cand-chk" value="${s.id}"><span style="flex:1">${esc(s.student_name)}</span>
+      <span style="font-size:11.5px;color:var(--muted)">${grm(s.grade_level,s.room)}</span></label>`).join('');
+}
+async function addStatusSelected(){
+  const ids=[...document.querySelectorAll('.st-cand-chk:checked')].map(c=>c.value);
+  if(!ids.length){ toast('กรุณาติ๊กเลือกนักเรียนอย่างน้อย 1 คนก่อน','er'); return; }
+  const status=$('st-type').value, reason=$('st-reason').value.trim()||null;
+  loading(true);
+  try{
+    await q(sb.from('student_status').upsert(ids.map(id=>({student_id:id,status,reason,since:new Date().toISOString().slice(0,10)})),{onConflict:'student_id'}));
+    cacheInv('stu_status'); await loadStuStatus(); clearStuCache(); invalidateAtt && invalidateAtt();
+    toast(`ตั้งสถานะ${STU_STATUS_LBL[status]} ${ids.length} คนเรียบร้อย`);
+    $('st-reason').value='';
+    await loadStatusList(); if(typeof loadStuPage==='function') loadStuPage();
+  }catch(e){ toast('เกิดข้อผิดพลาด: '+e.message,'er'); }finally{ loading(false); }
+}
+function removeStudentStatus(id,name){
+  confirm2({title:'กลับเข้าเรียน',
+    msg:'ให้ "<strong>'+esc(name)+'</strong>" กลับเข้าเรียน?<br><span style="font-size:12px;color:var(--muted)">จะกลับมาอยู่ในรายชื่อเวลาเรียน คะแนน และเช็คชื่อ พร้อมข้อมูลเดิมทั้งหมด</span>',
+    type:'warn',confirmText:'กลับเข้าเรียน',cancelText:'ยกเลิก',
+    onConfirm:async()=>{
+      loading(true);
+      try{
+        await q(sb.from('student_status').delete().eq('id',id));
+        cacheInv('stu_status'); await loadStuStatus(); clearStuCache();
+        toast('กลับเข้าเรียนเรียบร้อย');
+        await loadStatusList(); if(typeof loadStuPage==='function') loadStuPage();
+      }catch(e){ toast('เกิดข้อผิดพลาด: '+e.message,'er'); }finally{ loading(false); }
+    }});
+}
 
 function renderFlexCard(){
   return `

@@ -1315,6 +1315,8 @@ function actEmoji(name){
 async function loadActivities(){S.activities=await q(sb.from('activities').select('id,name,description,has_evening,is_active').order('id'))}
 async function loadStudents(){
   S.students=await qAll(()=>sb.from('students').select('id,student_code,student_name,grade_level,room').order('grade_level').order('room').order('student_code'));
+  // นักเรียนที่พักการเรียน/ย้าย-ออก (ตั้งใน ปพ.5) ไม่อยู่ในรายชื่อเช็คชื่อและสถิติ
+  try{ const ss=await qAll(()=>sb.from('student_status').select('student_id')); const off=new Set(ss.map(x=>x.student_id)); S.students=S.students.filter(s=>!off.has(s.id)); }catch(e){}
   const seen=new Set();S.classes=[];
   S.students.forEach(s=>{const k=`${s.grade_level}_${s.room}`;if(!seen.has(k)){seen.add(k);S.classes.push({grade_level:s.grade_level,room:s.room})}});
   const gradeCnt={};S.classes.forEach(c=>{gradeCnt[c.grade_level]=(gradeCnt[c.grade_level]||0)+1});
