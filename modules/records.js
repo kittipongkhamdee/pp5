@@ -252,7 +252,8 @@ function _stuCardsCollapsible(){
     const apply=f=>{ body.style.display=f?'none':''; hd.classList.toggle('folded',f); };
     hd.style.cursor='pointer'; hd.style.userSelect='none'; hd.style.display='flex'; hd.style.alignItems='center'; hd.style.justifyContent='space-between';
     hd.insertAdjacentHTML('beforeend','<span class="fold-chev" style="font-size:18px;color:var(--muted);transition:transform .2s;margin-left:8px">⌃</span>');
-    let folded=false; try{ folded=localStorage.getItem(key)==='1'; }catch(e){}
+    // ค่าเริ่มต้น: หุบไว้ (ยกเว้นการ์ดรายชื่อนักเรียนที่เป็นเนื้อหาหลักของหน้า) — ถ้าครูเคยกาง/หุบเอง ใช้ตามที่จำไว้
+    let folded=!/รายชื่อนักเรียน/.test(hd.textContent||'')||false; try{ const v=localStorage.getItem(key); if(v!==null) folded=v==='1'; }catch(e){}
     apply(folded);
     hd.addEventListener('click',()=>{ folded=!folded; apply(folded); try{ localStorage.setItem(key,folded?'1':'0'); }catch(e){} });
   });
