@@ -909,7 +909,7 @@ async function initAuth(){
       S.user = session.user;
       PTheme.setUser(S.user.id);
       await loadProfile();
-      await Promise.all([loadConfig(), _loadMenuPerms(), loadFlexMap()]);
+      await Promise.all([loadConfig(), _loadMenuPerms(), loadFlexMap(), loadStuStatus()]);
       if(window._lovWelcomeUpdateName) _lovWelcomeUpdateName();
       // Ensure welcome shows at least 1.8s so animations play fully
       const _elapsed=Date.now()-_t0;
@@ -1702,7 +1702,7 @@ async function doLogin(){
     if($('lp-remember')?.checked) localStorage.setItem('pp5-saved-email',email);
     else localStorage.removeItem('pp5-saved-email');
     await loadProfile();
-    await Promise.all([loadConfig(), _loadMenuPerms(), loadFlexMap()]);
+    await Promise.all([loadConfig(), _loadMenuPerms(), loadFlexMap(), loadStuStatus()]);
     if(window._lovWelcomeUpdateName) _lovWelcomeUpdateName();
     const _elapsed=Date.now()-_t0;
     if(_elapsed<1800) await new Promise(r=>setTimeout(r,1800-_elapsed));
@@ -1828,6 +1828,20 @@ async function loadFlexMap(){
     const rows=await qc('flex_map', ()=>q(sb.from('flexible_students').select('student_id')));
     flexMap=new Set(rows.map(r=>r.student_id));
   }catch(e){ flexMap=new Set(); }
+}
+// ── สถานะนักเรียน (พักการเรียน/ย้าย-ออก) — นักเรียนที่มีแถวใน student_status ถูกซ่อนจากรายชื่อเช็คชื่อ/คะแนน/ร้อยละ
+let stuStatusMap={};  // student_id -> {status,since,reason}
+async function loadStuStatus(){
+  try{
+    const rows=await qc('stu_status', ()=>q(sb.from('student_status').select('student_id,status,since,reason')));
+    stuStatusMap=Object.fromEntries(rows.map(r=>[r.student_id,r]));
+  }catch(e){ stuStatusMap={}; }
+}
+function _stuActive(s){ return !stuStatusMap[s.id||s.student_id]; }
+const STU_STATUS_LBL={suspended:'พักการเรียน',left:'ย้าย/ออก'};
+function stuStatusBadge(sid){
+  const st=stuStatusMap[sid]; if(!st) return '';
+  return ` <span class="badge bg-r" style="font-size:10px;margin-left:4px" title="${esc(st.reason||'')}">${STU_STATUS_LBL[st.status]||st.status}</span>`;
 }
 function flexBadge(sid){
   return flexMap.has(sid)?` <span class="badge bg-gr" style="font-size:10px;margin-left:4px" title="นักเรียนกลุ่มยืดหยุ่น">ยืดหยุ่น</span>`:'';
@@ -1970,7 +1984,7 @@ function _applyConcurrencyGuards(){
 // (ของโมดูลจะถูกห่อเพิ่มใน ensureModule หลังโหลดเสร็จ)
 _applyConcurrencyGuards();
 // ?v= กันแคชเก่าค้าง (modules/*.js แคชไว้ 1 วันตาม vercel.json) — แก้ไฟล์ใน modules/ เมื่อไหร่ต้องขยับเลขนี้ขึ้นด้วย
-const MODULE_V = '125';
+const MODULE_V = '126';
 // ห่อฟังก์ชันของโมดูลหลังโหลดเสร็จด้วย (ตอนเริ่มระบบยังไม่มีฟังก์ชันเหล่านี้)
 function ensureModule(name){ return _loadScriptOnce(name, 'modules/'+name+'.js?v='+MODULE_V).then(()=>{ _applyConcurrencyGuards(); }); }
 function ensureXLSX(){ return _loadScriptOnce('xlsx', 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'); }
@@ -2109,9 +2123,9 @@ async function getStudentsBySubject(subjectId){
   const sub=getSubject(subjectId); if(!sub) return [];
   const key=`students_${sub.grade_level}_${sub.room}`;
   S._stuCache=S._stuCache||{};
-  return await qc(key, ()=>
+  return (await qc(key, ()=>
     qAll(()=>sb.from('students').select('*').eq('grade_level',sub.grade_level).eq('room',sub.room).order('student_code'))
-  );
+  )).filter(_stuActive);
 }
 function clearStuCache(){ cacheInvPrefix('students_'); cacheInv('all_stu_basic'); S._stuCache={}; }
 
@@ -2141,9 +2155,9 @@ async function loadTeacherSum(){
 }
 // รายชื่อนักเรียนทั้งหมด (คอลัมน์ที่หน้าสรุปต้องใช้) — ดึงครั้งเดียวแล้วจัดกลุ่มตามชั้น/ห้องในเครื่อง
 async function loadAllStudentsBasic(){
-  return qc('all_stu_basic', ()=>qAll(()=>sb.from('students')
+  return (await qc('all_stu_basic', ()=>qAll(()=>sb.from('students')
     .select('id,student_code,student_name,grade_level,room')
-    .order('grade_level').order('room').order('student_code')));
+    .order('grade_level').order('room').order('student_code')))).filter(_stuActive);
 }
 function studentsOfSubject(allStu,sub){
   return allStu.filter(s=>String(s.grade_level)===String(sub.grade_level)&&String(s.room)===String(sub.room));
@@ -3142,6 +3156,7 @@ async function loadAttData(){
     qc(stuKey, ()=>qAll(()=>sb.from('students').select('*').eq('grade_level',attSub.grade_level).eq('room',attSub.room).order('student_code'))),
     qc(attKey, ()=>qAll(()=>sb.from('attendance').select('*').eq('subject_id',S.selSub)))
   ]);
+  attStus=attStus.filter(_stuActive);
   loading(false);
 }
 function invalidateAtt(){ cacheInv('att_'+S.selSub); }
@@ -7365,7 +7380,7 @@ async function buildAIContext(){
   ctx+=`⚠เสี่ยงมส = เวลาเรียนต่ำกว่า 80% ของที่เช็คชื่อไปแล้ว (ยังไม่ใช่เกรด มส ที่บันทึกจริง เป็นแค่สัญญาณเตือนล่วงหน้า)\n`;
   ctx+=`\nรายวิชา ${S.subjects.length} วิชา:\n`;
   for(const sub of S.subjects){
-    const stuInClass=allStudents.filter(s=>String(s.grade_level)===String(sub.grade_level)&&String(s.room)===String(sub.room));
+    const stuInClass=allStudents.filter(s=>_stuActive(s)&&String(s.grade_level)===String(sub.grade_level)&&String(s.room)===String(sub.room));
     const sumRows=sumBySubj[sub.id]||[];
     const attRows=attBySubj[sub.id]||[];
     const passCount=sumRows.filter(r=>parseFloat(r.grade)>0&&!['ร','มส','มผ','ผ'].includes(r.special_result||'')).length;
